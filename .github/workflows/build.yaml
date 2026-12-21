@@ -51,7 +51,8 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Build docker image
-        run: docker build -t explain .
+        # Lambda rejects the image index that Docker pushes when the build has a provenance attestation.
+        run: docker build --provenance=false -t explain .
       - name: Push docker image to Amazon ECR Public
         if: github.ref == 'refs/heads/main'
         env:
