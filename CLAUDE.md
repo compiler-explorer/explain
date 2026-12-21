@@ -16,9 +16,9 @@ There is a prompt-testing framework (`prompt_testing/`, CLI `prompt-test`) for e
 changes against curated test cases, with an Opus-based correctness review. Use it before changing
 `app/prompt.yaml`: run the suite with `--review` before and after, and compare accuracy, latency, and tokens.
 The 32 `hard_*` cases separate Sonnet 5.5 from weaker models, but Sonnet 5.6 passes all of them, so the suite can show
-that a change makes 5.6 worse but not that it makes it better. Reviewer noise is about +/-5 points, so pool configs and run 3+ times before trusting a small gap
-(see `prompt_testing/README.md`). Fixture `labelDefinitions` must be Compiler Explorer's map (label to 1-based line
-of its definition); `prompt_testing/test_fixtures.py` enforces it.
+that a change makes 5.6 worse but not that it makes it better. Reviewer noise is about +/-5 points, so pool configs and
+run 3+ times before trusting a small gap (see `prompt_testing/README.md`). Fixture `labelDefinitions` must be Compiler
+Explorer's map (label to 1-based line of its definition); `prompt_testing/test_fixtures.py` enforces it.
 
 ## Development Commands
 
