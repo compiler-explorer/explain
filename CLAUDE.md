@@ -133,10 +133,10 @@ Pre-commit hooks may modify files (e.g. ruff format); re-`git add` if a hook rep
   `app/explain.py` and `prompt_testing/runner.py` pick the last text block via
   `getattr(c, "type", None) == "text"`. Preserve that pattern in new response-consuming code. "No text block"
   can mean max_tokens starvation or a redacted-thinking-only response; the error message is the same.
-- **Empty responses are not 500s.** When the model returns no text block, `app/explain.py` returns
-  `ExplainResponse(status="error")` with usage populated and emits `ClaudeExplainEmptyResponse`. The cache layer
-  skips storing error responses so retries hit the API. Don't change this to raise; the structured error is what
-  the CE frontend can render.
+- **Empty or cut-off responses are not 500s.** When the model returns no text block, or stops at `max_tokens`,
+  `app/explain.py` returns `ExplainResponse(status="error")` with usage populated and emits
+  `ClaudeExplainEmptyResponse`. The cache layer skips storing error responses so retries hit the API. Don't change
+  this to raise; the structured error is what the CE frontend can render.
 - **`build_api_payload` is the single source of truth for API kwargs.** Production (`app/explain.py`) and the
   prompt-test runner both call it; don't reconstruct thinking/temperature/output_config logic elsewhere.
 - **Latency is output length.** A Sonnet 5.5 call takes about 0.4s plus 7.7ms per output token (~130 tok/s), so
