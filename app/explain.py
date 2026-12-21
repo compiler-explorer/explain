@@ -227,13 +227,13 @@ async def _call_anthropic_api(
     # contains thinking blocks before the final text block.
     text_blocks = [c for c in message.content if getattr(c, "type", None) == "text"]
     explanation = text_blocks[-1].text.strip() if text_blocks else ""
-    if not explanation:
-        # Can happen if extended thinking exhausts max_tokens before any
-        # text block is emitted. Surface the failure to the caller with
-        # token usage populated, and emit a metric so this is visible on
-        # dashboards rather than buried in a generic 500.
+    if not explanation or message.stop_reason == "max_tokens":
+        # Thinking counts against max_tokens, so it can leave the answer cut
+        # off or missing. A cut-off answer must not be cached. Surface the
+        # failure to the caller with token usage populated, and emit a metric
+        # so this is visible on dashboards rather than buried in a generic 500.
         message_text = (
-            f"Claude returned no text content "
+            f"Claude did not return a complete explanation "
             f"(stop_reason={message.stop_reason}, in={input_tokens}, out={output_tokens}). "
             f"If thinking is enabled, max_tokens may be too low."
         )

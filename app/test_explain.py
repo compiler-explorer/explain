@@ -259,8 +259,9 @@ class TestProcessRequest:
             Prompt(config)
 
     @pytest.mark.asyncio
-    async def test_returns_error_when_no_text_block(self, sample_request, noop_metrics):
-        """A response with no text block (e.g. thinking exhausted max_tokens)
+    @pytest.mark.parametrize("partial_text", [None, "The loop at `.L3`"])
+    async def test_returns_error_when_max_tokens_exhausted(self, sample_request, noop_metrics, partial_text):
+        """A response with missing or cut-off text (thinking exhausted max_tokens)
         should return status='error' with token usage populated, not raise.
         Production must surface a structured error rather than a generic 500."""
         thinking_block = MagicMock()
@@ -269,6 +270,8 @@ class TestProcessRequest:
 
         mock_message = MagicMock()
         mock_message.content = [thinking_block]
+        if partial_text:
+            mock_message.content.append(MagicMock(type="text", text=partial_text))
         mock_message.usage = MagicMock(input_tokens=100, output_tokens=50)
         mock_message.stop_reason = "max_tokens"
 
@@ -280,7 +283,7 @@ class TestProcessRequest:
 
         assert response.status == "error"
         assert response.explanation is None
-        assert "no text content" in response.message
+        assert "did not return a complete explanation" in response.message
         # Real tokens were spent — surface them so callers can see the cost.
         assert response.usage is not None
         assert response.usage.inputTokens == 100
@@ -305,7 +308,7 @@ class TestProcessRequest:
         assert response.status == "error"
         assert response.explanation is None
         assert "declined" in response.message
-        assert "no text content" not in response.message
+        assert "did not return a complete explanation" not in response.message
         assert response.usage is not None
         assert response.usage.inputTokens == 80
 
@@ -333,7 +336,7 @@ class TestProcessRequest:
         # The refusal contract: the distinct declined message, not the generic
         # empty-response error, and no trace of the partial output anywhere.
         assert "declined" in response.message
-        assert "no text content" not in response.message
+        assert "did not return a complete explanation" not in response.message
         assert partial.text not in response.message
         assert response.usage is not None
         assert response.usage.inputTokens == 80
