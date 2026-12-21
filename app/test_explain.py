@@ -222,7 +222,11 @@ class TestProcessRequest:
 
     def test_no_effort_means_no_output_config(self, sample_request):
         """Without model.effort the payload omits output_config (API default)."""
-        payload = Prompt(Path("app/prompt.yaml")).build_api_payload(sample_request)
+        yaml = YAML(typ="safe")
+        with Path("app/prompt.yaml").open(encoding="utf-8") as f:
+            config = yaml.load(f)
+        del config["model"]["effort"]
+        payload = Prompt(config).build_api_payload(sample_request)
         assert "output_config" not in payload
 
     def test_temperature_sent_via_extra_body_without_thinking(self, sample_request):

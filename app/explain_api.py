@@ -60,10 +60,8 @@ class ExplainRequest(BaseModel):
     useThinking: bool = Field(
         default=False,
         description=(
-            "If true, enable adaptive extended thinking on the explainer. "
-            "Improves correctness on complex inputs at the cost of significant "
-            "extra latency (often +10s, sometimes much more on large inputs). "
-            "May exceed the Lambda 30s timeout on the largest queries."
+            "If true, enable adaptive thinking on the explainer. Has no effect with "
+            "the production model, Sonnet 5.6, which always uses adaptive thinking."
         ),
     )
 

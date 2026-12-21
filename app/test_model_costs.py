@@ -93,6 +93,11 @@ class TestGetModelCost:
         assert input_cost == 2.0 / 1_000_000
         assert output_cost == 10.0 / 1_000_000
 
+    def test_sonnet_5_6_cost(self):
+        input_cost, output_cost = get_model_cost("claude-sonnet-5-6")
+        assert input_cost == 2.0 / 1_000_000
+        assert output_cost == 10.0 / 1_000_000
+
     def test_haiku_5_5_cost(self):
         """Haiku 5.5 base tier (prompts up to 100k tokens)."""
         input_cost, output_cost = get_model_cost("claude-haiku-5-5")
