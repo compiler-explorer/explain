@@ -78,16 +78,16 @@ class PromptTester:
                 elapsed_ms = int((time.time() - start) * 1000)
                 text_blocks = [c for c in msg.content if getattr(c, "type", None) == "text"]
                 explanation = text_blocks[-1].text.strip() if text_blocks else ""
-                if not explanation:
-                    # Treat empty output as a failure so suite metrics aren't
-                    # skewed. Common cause: thinking exhausting max_tokens
-                    # before any text block is emitted. Tokens were still
+                if not explanation or msg.stop_reason == "max_tokens":
+                    # Treat empty or cut-off output as a failure, as production
+                    # does, so suite metrics aren't skewed. Common cause:
+                    # thinking exhausting max_tokens. Tokens were still
                     # spent — capture them so cost reporting stays accurate.
                     return {
                         "case_id": case_id,
                         "success": False,
                         "error": (
-                            f"empty response (stop_reason={msg.stop_reason}, "
+                            f"incomplete response (stop_reason={msg.stop_reason}, "
                             f"in={msg.usage.input_tokens}, out={msg.usage.output_tokens})"
                         ),
                         "model": api_kwargs["model"],
