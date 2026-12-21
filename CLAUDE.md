@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A FastAPI service that provides AI-powered explanations of compiler assembly output for the Compiler Explorer
 website, using Anthropic's Claude API. Runs locally for development or as an AWS Lambda function (Mangum adapter)
-behind an API Gateway HTTP API. The production explainer model is Sonnet 5.5 (see `app/prompt.yaml`); the
+behind an API Gateway HTTP API. The production explainer model is Sonnet 5.6 (see `app/prompt.yaml`); the
 prompt-testing framework's correctness reviewer is Opus 5.
 
 Request pipeline: input validation, then smart assembly filtering plus hard character caps, then the Claude API
@@ -15,10 +15,10 @@ call, then a response with usage/cost metrics. See `claude_explain.md` for detai
 There is a prompt-testing framework (`prompt_testing/`, CLI `prompt-test`) for evaluating prompt and model
 changes against curated test cases, with an Opus-based correctness review. Use it before changing
 `app/prompt.yaml`: run the suite with `--review` before and after, and compare accuracy, latency, and tokens.
-The original cases are near ceiling for Sonnet 5.5; the 32 `hard_*` cases are where models and prompts separate, and
-reviewer noise is about +/-5 points, so pool configs and run 3+ times before trusting a small gap
-(see `prompt_testing/README.md`). Fixture `labelDefinitions` must be Compiler Explorer's map (label to 1-based line
-of its definition); `prompt_testing/test_fixtures.py` enforces it.
+The 32 `hard_*` cases separate Sonnet 5.5 from weaker models, but Sonnet 5.6 passes all of them, so the suite can show
+that a change makes 5.6 worse but not that it makes it better. Reviewer noise is about +/-5 points, so pool configs and
+run 3+ times before trusting a small gap (see `prompt_testing/README.md`). Fixture `labelDefinitions` must be Compiler
+Explorer's map (label to 1-based line of its definition); `prompt_testing/test_fixtures.py` enforces it.
 
 ## Development Commands
 
@@ -48,27 +48,21 @@ Pre-commit hooks may modify files (e.g. ruff format); re-`git add` if a hook rep
 - **`max_tokens` includes thinking tokens.** When thinking is enabled it counts against `max_tokens`, and can
   starve the visible text on complex cases. `Prompt.__init__` refuses to load a thinking-enabled config with
   `max_tokens < 4096` (production uses 4096).
-- **Neither production model accepts `temperature`.** Opus 5 (reviewer) and Sonnet 5.5 (explainer) reject
+- **Neither production model accepts `temperature`.** Opus 5 (reviewer) and Sonnet 5.6 (explainer) reject
   non-default sampling parameters with a 400, so neither sets one. Only pre-5 Sonnet models accept
   `temperature`; restore it in the YAML if you ever pin one of those. anthropic SDK 1.x has no `temperature`
   kwarg, so `build_api_payload` sends a configured one via `extra_body`.
-- **Sonnet 5.5 runs adaptive thinking by default when `thinking` is omitted, and 400s on `disabled`.**
-  `app/prompt.yaml` therefore sets `thinking: {type: between_tools}`, the lowest setting (no thinking when no
-  tools are sent; only valid at effort `high` or below). Dropping that line silently turns thinking on and eats
-  the `max_tokens` budget. Sonnet 5 and Opus 5 still take `disabled`; the reviewer (Opus 5) always sends an
-  explicit thinking config so `--reviewer-thinking off` really means off.
+- **Sonnet 5.6 always thinks.** `disabled` and `between_tools` (what production used on Sonnet 5.5) both return a
+  400, so `app/prompt.yaml` sends `thinking: {type: adaptive}` with `effort: low`. Leave `effort` set: the API
+  default is `medium`. Sonnet 5 and Opus 5 still take `disabled`; the reviewer (Opus 5) always sends an explicit
+  thinking config so `--reviewer-thinking off` really means off.
 - **Sonnet 5/5.5's tokenizer produces ~30% more tokens than 4.6 for the same text.** Don't reuse token counts or
   cost baselines measured on 4.6-era models.
-- **`model.effort` is plumbed but a no-op with thinking disabled.** The 2026-07 sweep (low/medium/high, 21
-  cases) showed identical latency and cost across levels with thinking off, and the 2026-09 Sonnet 5.5 eval
-  found medium and high indistinguishable under `between_tools`: effort mostly modulates thinking
-  depth, so there is nothing to modulate. Production leaves it unset (API default `high`). It becomes meaningful
-  on the `useThinking` path or if adaptive thinking is ever made the default.
-- **Production explainer thinking is opt-in per request** (`useThinking: true`; default off). The 2026-07 eval
-  showed adaptive thinking bought no accuracy on our test set while adding output tokens, and thinking can push
-  large queries past the **30s Lambda + API Gateway v2 timeout** (a hard ceiling; not raisable on HTTP APIs).
-  Cache keys split on the flag. Default-on would need a smaller thinking budget or an async response
-  architecture (Lambda response streaming, SQS poll, etc.).
+- **`model.effort` mostly controls thinking depth.** It made no measurable difference on Sonnet 5 and 5.5 with
+  thinking off (2026-07 and 2026-09 evals), but on Sonnet 5.6 it is the only control over how much the model thinks.
+- **Thinking counts against the 30s limit.** The Lambda + API Gateway v2 timeout is a hard ceiling (not raisable on
+  HTTP APIs), and the Claude call is cut off at 27s. The `useThinking` request flag selects adaptive thinking, so it
+  has no effect on Sonnet 5.6.
 - **Reviewer thinking is on by default** (`--reviewer-thinking adaptive`). It catches factual errors the
   no-think reviewer misses but adds ~70% to review cost; pass `off` for cheap comparative runs.
 - **Cheaper/faster models: evaluated and rejected for the default path.** Haiku 4.5 was the original explainer,
@@ -77,6 +71,13 @@ Pre-commit hooks may modify files (e.g. ruff format); re-`git add` if a hook rep
   fast option 10x quicker but similarly error-prone; full data, a parked "fast draft tier" idea, and the privacy
   implications of any multi-provider routing are in issue #31. Don't propose down-tiering the default model
   without rerunning that eval.
+- **Sonnet 5.6 at low effort replaced Sonnet 5.5, 2026-12-21.** Full 53-case suite, Opus 5 adaptive reviewer, 2 runs
+  of 5.5 and of 5.6 medium, 3 of 5.6 low. No failed or cut-off answers.
+  - *Sonnet 5.5*: 82/96 correct; mean 6.3s, p95 9.5s, max 10.3s, $0.0142/call.
+  - *Sonnet 5.6 low*: 144/144; mean 7.2s, p95 12.8s, max 14.0s, $0.0164/call. On inputs over 6,000 tokens, which is
+    closer to production, it averages 12.0s against 9.0s for 5.5 and costs about 20% more.
+  - *Sonnet 5.6 medium*: 94/96, and both misses were reviewer mistakes; mean 8.1s, p95 14.5s, max 16.1s, $0.0178/call.
+    It is slower and dearer than low for no gain.
 - **Haiku 5.5, Opus 5.5, Fable 5.1: evaluated 2026-10-10, Sonnet 5.5 stays.** Production prompt, 21 cases,
   Opus 5 adaptive reviewer, assembly cases only, 3 runs per config unless noted. Sonnet 5.5: 43/48 correct (3
   were reviewer failures, not wrong answers), 2 errors, mean 5.2s, p95 9.4s, $0.011/call.

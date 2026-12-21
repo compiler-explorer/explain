@@ -1,14 +1,14 @@
-name: Production Sonnet 5.5
-description: Sonnet 5.5 with conciseness tuning; no up-front thinking by default (per-request opt-in unchanged)
+name: Production Sonnet 5.6
+description: Sonnet 5.6 with conciseness tuning; adaptive thinking at low effort
 model:
-  name: claude-sonnet-5-5
-  # Sonnet 5.5 runs adaptive thinking when `thinking` is omitted and rejects
-  # `disabled` with a 400; `between_tools` is its lowest setting and, with no
-  # tools, means no thinking. The useThinking request flag still switches to
-  # adaptive per-request. No temperature: Claude 5 models reject it.
+  name: claude-sonnet-5-6
+  # Sonnet 5.6 cannot turn thinking off: `disabled` and `between_tools` both
+  # return a 400. Low effort keeps thinking short; the API default is medium.
+  # No temperature: Claude 5 models reject it.
   max_tokens: 4096
   thinking:
-    type: between_tools
+    type: adaptive
+  effort: low
 audience_levels:
   beginner:
     description: For beginners learning assembly language. Uses simple language and explains technical terms.

@@ -19,7 +19,7 @@ class ModelCost(NamedTuple):
 
 
 # Model family costs in USD per million tokens
-# Updated: 2026-10-10 based on https://platform.claude.com/docs/en/about-claude/pricing
+# Updated: 2026-12-21 based on https://platform.claude.com/docs/en/about-claude/pricing
 #
 # Notes:
 # - Opus 4.5+ moved to a new lower price tier ($5/$25) and now bundle the 1M
@@ -34,6 +34,7 @@ MODEL_FAMILIES = {
     # the planned 2026-09-01 rise to $3/$15 was cancelled.
     "fable-5.1": ModelCost(10.0, 50.0),
     "fable-5": ModelCost(10.0, 50.0),
+    "sonnet-5.6": ModelCost(2.0, 10.0),
     "sonnet-5.5": ModelCost(2.0, 10.0),
     "sonnet-5": ModelCost(2.0, 10.0),
     # Haiku 5.5 is the first model with length-tiered pricing: these are the
