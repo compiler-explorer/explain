@@ -15,8 +15,8 @@ call, then a response with usage/cost metrics. See `claude_explain.md` for detai
 There is a prompt-testing framework (`prompt_testing/`, CLI `prompt-test`) for evaluating prompt and model
 changes against curated test cases, with an Opus-based correctness review. Use it before changing
 `app/prompt.yaml`: run the suite with `--review` before and after, and compare accuracy, latency, and tokens.
-The original cases are near ceiling for Sonnet 5.5; the 32 `hard_*` cases are where models and prompts separate, and
-reviewer noise is about +/-5 points, so pool configs and run 3+ times before trusting a small gap
+The 32 `hard_*` cases separate Sonnet 5.5 from weaker models, but Sonnet 5.6 passes all of them, so the suite can show
+that a change makes 5.6 worse but not that it makes it better. Reviewer noise is about +/-5 points, so pool configs and run 3+ times before trusting a small gap
 (see `prompt_testing/README.md`). Fixture `labelDefinitions` must be Compiler Explorer's map (label to 1-based line
 of its definition); `prompt_testing/test_fixtures.py` enforces it.
 
@@ -71,6 +71,13 @@ Pre-commit hooks may modify files (e.g. ruff format); re-`git add` if a hook rep
   fast option 10x quicker but similarly error-prone; full data, a parked "fast draft tier" idea, and the privacy
   implications of any multi-provider routing are in issue #31. Don't propose down-tiering the default model
   without rerunning that eval.
+- **Sonnet 5.6 at low effort replaced Sonnet 5.5, 2026-12-21.** Full 53-case suite, Opus 5 adaptive reviewer, 2 runs
+  of 5.5 and of 5.6 medium, 3 of 5.6 low. No failed or cut-off answers.
+  - *Sonnet 5.5*: 82/96 correct; mean 6.3s, p95 9.5s, max 10.3s, $0.0142/call.
+  - *Sonnet 5.6 low*: 144/144; mean 7.2s, p95 12.8s, max 14.0s, $0.0164/call. On inputs over 6,000 tokens, which is
+    closer to production, it averages 12.0s against 9.0s for 5.5 and costs about 20% more.
+  - *Sonnet 5.6 medium*: 94/96, and both misses were reviewer mistakes; mean 8.1s, p95 14.5s, max 16.1s, $0.0178/call.
+    It is slower and dearer than low for no gain.
 - **Haiku 5.5, Opus 5.5, Fable 5.1: evaluated 2026-10-10, Sonnet 5.5 stays.** Production prompt, 21 cases,
   Opus 5 adaptive reviewer, assembly cases only, 3 runs per config unless noted. Sonnet 5.5: 43/48 correct (3
   were reviewer failures, not wrong answers), 2 errors, mean 5.2s, p95 9.4s, $0.011/call.
