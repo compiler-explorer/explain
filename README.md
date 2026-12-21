@@ -125,7 +125,7 @@ The API uses **camelCase** for all field names to maintain consistency with Java
     }
   ],
   "bypassCache": false,  // Optional: set to true to skip cache reads
-  "useThinking": false   // Optional: enable extended thinking for higher accuracy at cost of latency
+  "useThinking": false   // Optional: no effect with Sonnet 5.6, which always thinks
 }
 ```
 

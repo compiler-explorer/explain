@@ -32,7 +32,6 @@ class ModelCost(NamedTuple):
 MODEL_FAMILIES = {
     # Claude 5 family. Sonnet 5's launch $2/$10 became its standard price;
     # the planned 2026-09-01 rise to $3/$15 was cancelled.
-    "fable-5.2": ModelCost(8.0, 40.0),
     "fable-5.1": ModelCost(10.0, 50.0),
     "fable-5": ModelCost(10.0, 50.0),
     "sonnet-5.6": ModelCost(2.0, 10.0),
@@ -42,7 +41,6 @@ MODEL_FAMILIES = {
     # rates for prompts up to 100k tokens ($0.50/$2.50 above that). Explain
     # requests are capped far below 100k, so the base tier always applies.
     "haiku-5.5": ModelCost(0.10, 0.50),
-    "opus-5.6": ModelCost(4.0, 20.0),
     "opus-5.5": ModelCost(4.0, 20.0),
     "opus-5": ModelCost(5.0, 25.0),
     # Opus 4.5+: new pricing tier, 1M context bundled
