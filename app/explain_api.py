@@ -13,7 +13,7 @@ class SourceMapping(BaseModel):
     """Source code mapping for assembly lines."""
 
     file: str | None = None
-    line: int
+    line: int | None = None  # Null on blank lines of Python bytecode listings
     column: int | None = None
     mainsource: bool | None = None  # Set when `file` is given for the user's own main source file
 

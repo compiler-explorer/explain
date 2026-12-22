@@ -552,6 +552,7 @@ class TestFormatRequest:
             (_line("        inc     eax", 99, "C:\\msvc\\include\\vector"), "vector:99| inc     eax"),
             ({"text": " ret", "source": {"file": "example.cpp", "line": 3, "mainsource": True}}, "3| ret"),
             (_line("        ret", 0), "| ret"),
+            ({"text": "", "source": {"file": None, "line": None}}, "|"),
             (_line(".L3:"), "|.L3:"),
             ({"text": "... (3 lines omitted) ...", "isOmissionMarker": True}, "... (3 lines omitted) ..."),
         ],
@@ -775,6 +776,11 @@ class TestValidation:
         assert source_no_column.file is None
         assert source_no_column.line == 0
         assert source_no_column.column is None
+
+    def test_null_source_line_is_accepted(self):
+        """The site sends this for the blank lines in a Python listing."""
+        item = AssemblyItem.model_validate({"text": "", "source": {"file": None, "line": None}})
+        assert item.source.line is None
 
     def test_assembly_item_with_source_variations(self):
         """Test AssemblyItem with different source mapping variations."""
