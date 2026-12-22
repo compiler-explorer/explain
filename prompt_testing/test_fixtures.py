@@ -7,11 +7,13 @@ import pytest
 from prompt_testing.ce_api.models import derive_label_definitions
 from prompt_testing.file_utils import load_all_test_cases
 
-CASES = load_all_test_cases(str(Path(__file__).parent / "test_cases"))
+ALL_CASES = load_all_test_cases(str(Path(__file__).parent / "test_cases"))
+# Source-only cases are compiled when they run, so there is no assembly here to check.
+CASES = [c for c in ALL_CASES if "compilerId" not in c["input"]]
 
 
 def test_case_ids_are_unique():
-    ids = [c["id"] for c in CASES]
+    ids = [c["id"] for c in ALL_CASES]
     assert len(ids) == len(set(ids))
 
 

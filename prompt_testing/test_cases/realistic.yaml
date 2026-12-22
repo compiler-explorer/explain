@@ -1,0 +1,528 @@
+description: Programs the size people really send. In production 41% of requests are over 10,000 input tokens, mostly
+  C++, Rust and C. These cases hold only the source; prompt-test compiles them on Compiler Explorer the first time
+  they run (see "Realistic Cases" in the README).
+cases:
+- id: real_cpp_inventory_O0
+  category: realistic
+  description: Unoptimised class using std::map and std::string
+  audience: beginner
+  input:
+    language: c++
+    compiler: x86-64 gcc 16.2
+    compilerId: g162
+    compilationOptions: []
+    code: |
+      #include <iostream>
+      #include <map>
+      #include <stdexcept>
+      #include <string>
+
+      class Inventory {
+          std::map<std::string, int> stock_;
+
+      public:
+          void add(const std::string &item, int count) {
+              if (count <= 0) throw std::invalid_argument("count must be positive");
+              stock_[item] += count;
+          }
+
+          bool remove(const std::string &item, int count) {
+              auto it = stock_.find(item);
+              if (it == stock_.end() || it->second < count) return false;
+              it->second -= count;
+              if (it->second == 0) stock_.erase(it);
+              return true;
+          }
+
+          int total() const {
+              int sum = 0;
+              for (const auto &[name, count] : stock_) sum += count;
+              return sum;
+          }
+      };
+
+      int main() {
+          Inventory inv;
+          inv.add("apple", 5);
+          inv.add("pear", 3);
+          inv.remove("apple", 2);
+          std::cout << "Total: " << inv.total() << std::endl;
+      }
+- id: real_cpp_lru_cache_O2
+  category: realistic
+  description: LRU cache built from std::list and std::unordered_map
+  audience: experienced
+  input:
+    language: c++
+    compiler: x86-64 clang 23.1.0
+    compilerId: clang2310
+    compilationOptions: ["-O2", "-std=c++20"]
+    code: |
+      #include <cstdint>
+      #include <list>
+      #include <optional>
+      #include <unordered_map>
+
+      class LruCache {
+          struct Entry {
+              std::uint64_t key;
+              int value;
+          };
+          std::size_t capacity_;
+          std::list<Entry> order_;
+          std::unordered_map<std::uint64_t, std::list<Entry>::iterator> index_;
+
+      public:
+          explicit LruCache(std::size_t capacity) : capacity_(capacity) {}
+          std::optional<int> get(std::uint64_t key);
+          void put(std::uint64_t key, int value);
+      };
+
+      std::optional<int> LruCache::get(std::uint64_t key) {
+          auto it = index_.find(key);
+          if (it == index_.end()) return std::nullopt;
+          order_.splice(order_.begin(), order_, it->second);
+          return it->second->value;
+      }
+
+      void LruCache::put(std::uint64_t key, int value) {
+          if (auto it = index_.find(key); it != index_.end()) {
+              it->second->value = value;
+              order_.splice(order_.begin(), order_, it->second);
+              return;
+          }
+          if (order_.size() == capacity_) {
+              index_.erase(order_.back().key);
+              order_.pop_back();
+          }
+          order_.push_front({key, value});
+          index_[key] = order_.begin();
+      }
+- id: real_cpp_sort_records_O3
+  category: realistic
+  description: std::sort with a comparator plus a vectorised sum, tuned for AVX2
+  audience: experienced
+  input:
+    language: c++
+    compiler: x86-64 gcc 16.2
+    compilerId: g162
+    compilationOptions: ["-O3", "-march=x86-64-v3"]
+    code: |
+      #include <algorithm>
+      #include <vector>
+
+      struct Particle {
+          float x, y, z;
+          float mass;
+      };
+
+      float total_mass(const std::vector<Particle> &particles) {
+          float sum = 0;
+          for (const auto &p : particles) sum += p.mass;
+          return sum;
+      }
+
+      void advance(std::vector<Particle> &particles, const std::vector<Particle> &velocity, float dt) {
+          for (std::size_t i = 0; i < particles.size(); ++i) {
+              particles[i].x += velocity[i].x * dt;
+              particles[i].y += velocity[i].y * dt;
+              particles[i].z += velocity[i].z * dt;
+          }
+      }
+
+      void sort_by_mass(std::vector<Particle> &particles) {
+          std::sort(particles.begin(), particles.end(),
+                    [](const Particle &a, const Particle &b) { return a.mass < b.mass; });
+      }
+- id: real_cpp_shapes_mingw_O0
+  category: realistic
+  description: Unoptimised virtual dispatch through unique_ptr on Windows
+  audience: beginner
+  input:
+    language: c++
+    compiler: MinGW gcc 16.2.0
+    compilerId: mingw64_ucrt_gcc_1620
+    compilationOptions: []
+    code: |
+      #include <cstdio>
+      #include <memory>
+      #include <vector>
+
+      class Shape {
+      public:
+          virtual ~Shape() = default;
+          virtual double area() const = 0;
+      };
+
+      class Circle : public Shape {
+          double r_;
+
+      public:
+          explicit Circle(double r) : r_(r) {}
+          double area() const override { return 3.14159265 * r_ * r_; }
+      };
+
+      class Rect : public Shape {
+          double w_, h_;
+
+      public:
+          Rect(double w, double h) : w_(w), h_(h) {}
+          double area() const override { return w_ * h_; }
+      };
+
+      int main() {
+          std::vector<std::unique_ptr<Shape>> shapes;
+          shapes.push_back(std::make_unique<Circle>(2.0));
+          shapes.push_back(std::make_unique<Rect>(3.0, 4.0));
+          double total = 0;
+          for (const auto &shape : shapes) total += shape->area();
+          printf("%f\n", total);
+      }
+- id: real_cpp_parser_msvc_O2
+  category: realistic
+  description: Recursive-descent expression parser, optimised by MSVC
+  audience: beginner
+  input:
+    language: c++
+    compiler: x64 msvc v19.latest
+    compilerId: vcpp_v19_latest_x64
+    compilationOptions: ["/O2", "/std:c++20", "/EHsc"]
+    code: |
+      #include <stdexcept>
+      #include <string_view>
+
+      class Parser {
+          std::string_view text_;
+          std::size_t pos_ = 0;
+
+          char peek() const { return pos_ < text_.size() ? text_[pos_] : '\0'; }
+          void skip() { while (peek() == ' ') ++pos_; }
+
+          long factor() {
+              skip();
+              if (peek() == '(') {
+                  ++pos_;
+                  long v = expr();
+                  skip();
+                  if (peek() != ')') throw std::runtime_error("expected )");
+                  ++pos_;
+                  return v;
+              }
+              if (peek() < '0' || peek() > '9') throw std::runtime_error("expected digit");
+              long v = 0;
+              while (peek() >= '0' && peek() <= '9') v = v * 10 + (text_[pos_++] - '0');
+              return v;
+          }
+
+          long term() {
+              long v = factor();
+              for (skip(); peek() == '*' || peek() == '/'; skip()) {
+                  char op = text_[pos_++];
+                  long rhs = factor();
+                  if (op == '/' && rhs == 0) throw std::runtime_error("divide by zero");
+                  v = op == '*' ? v * rhs : v / rhs;
+              }
+              return v;
+          }
+
+      public:
+          explicit Parser(std::string_view text) : text_(text) {}
+
+          long expr() {
+              long v = term();
+              for (skip(); peek() == '+' || peek() == '-'; skip()) {
+                  char op = text_[pos_++];
+                  long rhs = term();
+                  v = op == '+' ? v + rhs : v - rhs;
+              }
+              return v;
+          }
+      };
+
+      long evaluate(std::string_view text) { return Parser(text).expr(); }
+- id: real_rust_word_count_debug
+  category: realistic
+  description: Debug build of HashMap word counting
+  audience: beginner
+  input:
+    language: rust
+    compiler: rustc 1.100.0
+    compilerId: r11000
+    compilationOptions: []
+    code: |
+      use std::collections::HashMap;
+
+      pub fn word_count(text: &str) -> HashMap<String, usize> {
+          let mut counts = HashMap::new();
+          for word in text.split_whitespace() {
+              *counts.entry(word.to_lowercase()).or_insert(0) += 1;
+          }
+          counts
+      }
+
+      pub fn most_common(counts: &HashMap<String, usize>) -> Option<(&String, usize)> {
+          counts.iter().map(|(word, n)| (word, *n)).max_by_key(|(_, n)| *n)
+      }
+- id: real_rust_iterators_O3
+  category: realistic
+  description: Iterator chains and a dot product in release mode
+  audience: experienced
+  input:
+    language: rust
+    compiler: rustc 1.100.0
+    compilerId: r11000
+    compilationOptions: ["-C", "opt-level=3"]
+    code: |
+      #[no_mangle]
+      pub fn sum_even_squares(v: &[u32]) -> u32 {
+          v.iter().filter(|x| **x % 2 == 0).map(|x| x.wrapping_mul(*x)).fold(0, u32::wrapping_add)
+      }
+
+      #[no_mangle]
+      pub fn dot(a: &[f32], b: &[f32]) -> f32 {
+          a.iter().zip(b).map(|(x, y)| x * y).sum()
+      }
+
+      #[no_mangle]
+      pub fn moving_average(v: &[f64], window: usize) -> Vec<f64> {
+          v.windows(window).map(|w| w.iter().sum::<f64>() / window as f64).collect()
+      }
+- id: real_rust_tokenizer_O2
+  category: realistic
+  description: Tokenizer returning Result of Vec of an enum
+  audience: beginner
+  input:
+    language: rust
+    compiler: rustc 1.100.0
+    compilerId: r11000
+    compilationOptions: ["-C", "opt-level=2"]
+    code: |
+      #[derive(Debug, Clone, PartialEq)]
+      pub enum Token {
+          Number(i64),
+          Plus,
+          Star,
+          Open,
+          Close,
+      }
+
+      pub fn tokenize(input: &str) -> Result<Vec<Token>, String> {
+          let bytes = input.as_bytes();
+          let mut tokens = Vec::new();
+          let mut i = 0;
+          while i < bytes.len() {
+              match bytes[i] {
+                  b' ' => i += 1,
+                  b'+' => { tokens.push(Token::Plus); i += 1; }
+                  b'*' => { tokens.push(Token::Star); i += 1; }
+                  b'(' => { tokens.push(Token::Open); i += 1; }
+                  b')' => { tokens.push(Token::Close); i += 1; }
+                  b'0'..=b'9' => {
+                      let mut n = 0i64;
+                      while i < bytes.len() && bytes[i].is_ascii_digit() {
+                          n = n * 10 + (bytes[i] - b'0') as i64;
+                          i += 1;
+                      }
+                      tokens.push(Token::Number(n));
+                  }
+                  c => return Err(format!("unexpected {:?} at {}", c as char, i)),
+              }
+          }
+          Ok(tokens)
+      }
+- id: real_rust_account_debug
+  category: realistic
+  description: Debug build of a small struct with Result errors and println
+  audience: beginner
+  input:
+    language: rust
+    compiler: rustc 1.100.0
+    compilerId: r11000
+    compilationOptions: []
+    code: |
+      #[derive(Debug)]
+      pub enum BankError {
+          Insufficient { needed: u64, available: u64 },
+          Frozen,
+      }
+
+      pub struct Account {
+          owner: String,
+          balance: u64,
+          frozen: bool,
+      }
+
+      impl Account {
+          pub fn new(owner: &str) -> Self {
+              Account { owner: owner.to_string(), balance: 0, frozen: false }
+          }
+
+          pub fn deposit(&mut self, amount: u64) {
+              self.balance += amount;
+          }
+
+          pub fn withdraw(&mut self, amount: u64) -> Result<u64, BankError> {
+              if self.frozen {
+                  return Err(BankError::Frozen);
+              }
+              if amount > self.balance {
+                  return Err(BankError::Insufficient { needed: amount, available: self.balance });
+              }
+              self.balance -= amount;
+              Ok(self.balance)
+          }
+      }
+
+      pub fn main() {
+          let mut acct = Account::new("Ada");
+          acct.deposit(100);
+          match acct.withdraw(30) {
+              Ok(left) => println!("{} has {} left", acct.owner, left),
+              Err(e) => println!("error: {:?}", e),
+          }
+      }
+- id: real_c_linked_list_O0
+  category: realistic
+  description: Unoptimised linked list with malloc and free
+  audience: beginner
+  input:
+    language: c
+    compiler: x86-64 gcc 16.2
+    compilerId: cg162
+    compilationOptions: []
+    code: |
+      #include <stdio.h>
+      #include <stdlib.h>
+
+      struct node {
+          int value;
+          struct node *next;
+      };
+
+      struct node *push(struct node *head, int value) {
+          struct node *n = malloc(sizeof *n);
+          if (!n) exit(1);
+          n->value = value;
+          n->next = head;
+          return n;
+      }
+
+      struct node *reverse(struct node *head) {
+          struct node *prev = NULL;
+          while (head) {
+              struct node *next = head->next;
+              head->next = prev;
+              prev = head;
+              head = next;
+          }
+          return prev;
+      }
+
+      struct node *remove_value(struct node *head, int value) {
+          struct node **link = &head;
+          while (*link) {
+              struct node *cur = *link;
+              if (cur->value == value) {
+                  *link = cur->next;
+                  free(cur);
+              } else {
+                  link = &cur->next;
+              }
+          }
+          return head;
+      }
+
+      int main(void) {
+          struct node *list = NULL;
+          for (int i = 0; i < 10; i++) list = push(list, i % 3);
+          list = reverse(remove_value(list, 1));
+          for (struct node *n = list; n; n = n->next) printf("%d ", n->value);
+          printf("\n");
+          while (list) {
+              struct node *next = list->next;
+              free(list);
+              list = next;
+          }
+          return 0;
+      }
+- id: real_c_matmul_O3
+  category: realistic
+  description: Vectorised matrix multiply and box blur
+  audience: experienced
+  input:
+    language: c
+    compiler: x86-64 gcc 16.2
+    compilerId: cg162
+    compilationOptions: ["-O3", "-march=x86-64-v3", "-ffast-math"]
+    code: |
+      #include <stddef.h>
+      #include <stdint.h>
+
+      void matmul(size_t n, const float *a, const float *b, float *restrict c) {
+          for (size_t i = 0; i < n; i++)
+              for (size_t k = 0; k < n; k++) {
+                  float aik = a[i * n + k];
+                  for (size_t j = 0; j < n; j++) c[i * n + j] += aik * b[k * n + j];
+              }
+      }
+
+      void blur_row(const uint8_t *src, uint8_t *restrict dst, size_t width) {
+          if (width < 3) return;
+          for (size_t x = 1; x + 1 < width; x++)
+              dst[x] = (uint8_t)((src[x - 1] + src[x] + src[x + 1]) / 3);
+          dst[0] = src[0];
+          dst[width - 1] = src[width - 1];
+      }
+- id: real_c_crc_arm_O2
+  category: realistic
+  description: CRC table, ring buffer and packet framing for a microcontroller
+  audience: experienced
+  input:
+    language: c
+    compiler: ARM GCC 16.2.0 (unknown-eabi)
+    compilerId: carmug1620
+    compilationOptions: ["-O2", "-mcpu=cortex-m4", "-mthumb"]
+    code: |
+      #include <stdbool.h>
+      #include <stdint.h>
+
+      #define RING_SIZE 64u
+
+      struct ring {
+          volatile uint32_t head, tail;
+          uint8_t data[RING_SIZE];
+      };
+
+      static uint32_t table[256];
+
+      void crc_init(void) {
+          for (uint32_t i = 0; i < 256; i++) {
+              uint32_t c = i;
+              for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+              table[i] = c;
+          }
+      }
+
+      uint32_t crc32(const uint8_t *p, uint32_t len) {
+          uint32_t c = ~0u;
+          while (len--) c = table[(c ^ *p++) & 0xff] ^ (c >> 8);
+          return ~c;
+      }
+
+      bool ring_put(struct ring *r, uint8_t byte) {
+          uint32_t next = (r->head + 1) % RING_SIZE;
+          if (next == r->tail) return false;
+          r->data[r->head] = byte;
+          r->head = next;
+          return true;
+      }
+
+      bool send_packet(struct ring *r, const uint8_t *payload, uint8_t len) {
+          uint32_t crc = crc32(payload, len);
+          if (!ring_put(r, 0x7e) || !ring_put(r, len)) return false;
+          for (uint8_t i = 0; i < len; i++)
+              if (!ring_put(r, payload[i])) return false;
+          for (int shift = 0; shift < 32; shift += 8)
+              if (!ring_put(r, (uint8_t)(crc >> shift))) return false;
+          return true;
+      }

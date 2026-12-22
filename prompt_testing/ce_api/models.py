@@ -1,6 +1,6 @@
 """Data models for Compiler Explorer API."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -20,6 +20,7 @@ class SourceInfo:
 
     file: str | None
     line: int
+    column: int | None = None
 
 
 @dataclass
@@ -40,6 +41,8 @@ class AssemblyLine:
             result["source"] = {"line": self.source.line}
             if self.source.file:
                 result["source"]["file"] = self.source.file
+            if self.source.column is not None:
+                result["source"]["column"] = self.source.column
         if self.labels:
             result["labels"] = self.labels
         return result
@@ -67,6 +70,7 @@ class CompileResponse:
     stderr: list[dict[str, Any]]
     label_definitions: dict[str, int]
     instruction_set: str | None = None
+    compilation_options: list[str] = field(default_factory=list)
 
     @classmethod
     def from_api_response(cls, data: dict[str, Any]) -> "CompileResponse":
@@ -80,6 +84,7 @@ class CompileResponse:
                 source = SourceInfo(
                     file=line["source"].get("file"),
                     line=line["source"].get("line"),
+                    column=line["source"].get("column"),
                 )
 
             # Create assembly line
@@ -91,9 +96,9 @@ class CompileResponse:
             )
             asm_lines.append(asm_line)
 
-        # CE's own map is label -> 1-based line in the filtered asm, which is what the frontend sends the
-        # explain service. A line's `labels` field lists the labels it *references*, not defines, so it is
-        # no use for this; derive from the definition lines only if the API omitted the map.
+        # CE's own map is label -> 1-based line in the filtered asm. A line's `labels` field lists the labels it
+        # *references*, not defines, so it is no use for this; derive from the definition lines only if the API
+        # omitted the map.
         api_definitions = data.get("labelDefinitions")
         if isinstance(api_definitions, dict):
             label_definitions = dict(api_definitions)
@@ -106,6 +111,8 @@ class CompileResponse:
             stdout=data.get("stdout", []),
             stderr=data.get("stderr", []),
             label_definitions=label_definitions,
+            instruction_set=data.get("instructionSet"),
+            compilation_options=data.get("compilationOptions", []),
         )
 
 

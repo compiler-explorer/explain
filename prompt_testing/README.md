@@ -29,7 +29,7 @@ uv run prompt-test list
 
 1. **Test cases** live in `test_cases/*.yaml` — each has source code, compiler flags, and real assembly output
 2. `prompt-test run` sends each case to the Claude API using the current prompt and saves all outputs
-3. `--review` flag runs each output through Opus for **correctness checking** — it identifies specific factual errors rather than giving abstract scores
+3. `--review` flag runs each output, with the listing the model was sent (truncated if need be), through Opus for **correctness checking** — it identifies specific factual errors rather than giving abstract scores
 4. You read the outputs (and any flagged issues) and decide if they're good
 5. To compare prompt changes: run once before, once after, then `prompt-test compare`
 
@@ -45,6 +45,18 @@ uv run prompt-test list
   because it doesn't explain the assembly, so they never counted towards accuracy.
 - `hard_wasm_sum_loop` cannot be scored: the Opus 5 reviewer's safety classifier declines to review it
   (`stop_reason: refusal`). The explainer models handle it fine.
+
+### Realistic Cases
+
+`realistic.yaml` (`real_*` ids, `--categories realistic`) has 12 programs of the size people really send. In production
+41% of requests are over 10,000 input tokens, against 3 of the 53 older cases, so use these to judge speed and cost.
+
+They hold only source, a Compiler Explorer compiler id and flags. The first run compiles them on godbolt.org and caches
+the result in `results/asm_cache/`, so a later `review` sees the same assembly (unless you edit the case or clear the cache in between). They are sent the way the site sends a
+request, which the older cases are not:
+
+- `compilationOptions` is the full command line (`-g -o /app/output.s -masm=intel ... -O2`), not only the user's flags.
+- There is no `labelDefinitions`: the site has never sent it.
 
 ### Reading the Numbers
 
