@@ -17,6 +17,7 @@ from app.explain_api import AssemblyItem, ExplainRequest
 from app.explanation_types import AudienceLevel, ExplanationType
 from app.model_costs import get_model_cost
 from app.prompt import Prompt
+from prompt_testing.enricher import compile_source_only_cases
 from prompt_testing.file_utils import load_all_test_cases
 
 load_dotenv()
@@ -33,6 +34,7 @@ class PromptTester:
         self.project_root = Path(project_root)
         self.test_cases_dir = self.project_root / "prompt_testing" / "test_cases"
         self.results_dir = self.project_root / "prompt_testing" / "results"
+        self.asm_cache_dir = self.results_dir / "asm_cache"
         self.results_dir.mkdir(parents=True, exist_ok=True)
         self.async_client = AsyncAnthropic()
         self.semaphore = asyncio.Semaphore(max_concurrent)
@@ -46,7 +48,7 @@ class PromptTester:
         return Prompt(path)
 
     @staticmethod
-    def _to_request(test_case: dict[str, Any]) -> ExplainRequest:
+    def to_request(test_case: dict[str, Any]) -> ExplainRequest:
         """Convert a test case dict to an ExplainRequest."""
         inp = test_case["input"]
         audience = test_case.get("audience", "beginner")
@@ -67,7 +69,7 @@ class PromptTester:
         """Run a single test case."""
         async with self.semaphore:
             case_id = test_case["id"]
-            request = self._to_request(test_case)
+            request = self.to_request(test_case)
             # Single source of truth: run exactly what production would send
             # (thinking/temperature/output_config resolution included).
             api_kwargs = prompt.build_api_payload(request)
@@ -127,6 +129,7 @@ class PromptTester:
             cases = [c for c in cases if c.get("category") in categories]
         if not cases:
             raise ValueError("No test cases matched filters")
+        cases = compile_source_only_cases(cases, self.asm_cache_dir)
 
         print(f"Running {len(cases)} test cases with prompt: {prompt_version}")
 

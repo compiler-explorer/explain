@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 
 from app.model_costs import get_model_cost
 from prompt_testing.ce_api import CompilerExplorerClient
-from prompt_testing.enricher import TestCaseEnricher
+from prompt_testing.enricher import TestCaseEnricher, compile_source_only_cases
 from prompt_testing.file_utils import load_all_test_cases
 from prompt_testing.runner import PromptTester
 
@@ -220,8 +220,10 @@ async def _run_reviews(
 
     reviewer = CorrectnessReviewer(model=model, thinking=thinking)
     test_dir = project_root / "prompt_testing" / "test_cases"
-    all_cases = load_all_test_cases(str(test_dir))
-    cases_by_id = {c["id"]: c for c in all_cases}
+    result_ids = {r["case_id"] for r in results["results"]}
+    all_cases = [c for c in load_all_test_cases(str(test_dir)) if c["id"] in result_ids]
+    asm_cache_dir = project_root / "prompt_testing" / "results" / "asm_cache"
+    cases_by_id = {c["id"]: c for c in compile_source_only_cases(all_cases, asm_cache_dir)}
 
     to_review = [
         r

@@ -1,11 +1,76 @@
 """Test case enrichment using Compiler Explorer API."""
 
 import asyncio
+import hashlib
+import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from prompt_testing.ce_api import CompilationError, CompileRequest, CompilerExplorerClient
+from prompt_testing.ce_api import CompilationError, CompileRequest, CompilerExplorerClient, CompilerExplorerError
 from prompt_testing.yaml_utils import create_yaml_dumper
+
+# The filters a compiler pane has switched on by default.
+SITE_FILTERS = {
+    "intel": True,
+    "demangle": True,
+    "labels": True,
+    "directives": True,
+    "commentOnly": True,
+    "libraryCode": True,
+}
+
+
+def compile_as_site(case: dict[str, Any], cache_dir: Path, client: CompilerExplorerClient) -> dict[str, Any]:
+    """Fill in a source-only case with the request the CE site would send for it.
+
+    That means the full compiler command line rather than just the user's flags, and no `labelDefinitions`. The
+    result is cached so that a later review sees the same assembly the model did.
+    """
+    source = case["input"]
+    key = json.dumps([source["compilerId"], source["compilationOptions"], source["code"], SITE_FILTERS])
+    cache_file = cache_dir / f"{case['id']}-{hashlib.sha256(key.encode()).hexdigest()[:12]}.json"
+    if cache_file.exists():
+        compiled = json.loads(cache_file.read_text(encoding="utf-8"))
+    else:
+        try:
+            response = client.compile(
+                CompileRequest(
+                    source=source["code"],
+                    compiler=source["compilerId"],
+                    options=source["compilationOptions"],
+                    filters=SITE_FILTERS,
+                )
+            )
+        except CompilationError as e:
+            errors = "\n".join(e.stderr)
+            raise RuntimeError(f"could not compile test case {case['id']}: {e}\n{errors}") from e
+        except CompilerExplorerError as e:
+            raise RuntimeError(f"could not compile test case {case['id']}: {e}") from e
+        if not response.asm:
+            raise RuntimeError(f"test case {case['id']} compiled to no assembly")
+        compiled = {
+            "asm": [line.to_dict() for line in response.asm],
+            "compilationOptions": response.compilation_options,
+            "instructionSet": response.instruction_set,
+        }
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps(compiled), encoding="utf-8")
+    return {**case, "input": {**source, **compiled}}
+
+
+def compile_source_only_cases(cases: list[dict[str, Any]], cache_dir: Path) -> list[dict[str, Any]]:
+    """Return `cases` with every case that has no assembly compiled on Compiler Explorer."""
+
+    def compiled(case: dict[str, Any]) -> dict[str, Any]:
+        if "asm" in case["input"]:
+            return case
+        # One client each: they hold a requests.Session, which isn't thread-safe.
+        with CompilerExplorerClient(timeout=90) as client:
+            return compile_as_site(case, cache_dir, client)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(compiled, cases))
 
 
 class TestCaseEnricher:

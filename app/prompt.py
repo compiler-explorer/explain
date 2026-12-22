@@ -123,8 +123,9 @@ class Prompt:
     # explanation-specific audience overrides (like we did manually for haiku).
     # This would involve adding new audience_levels sections within explanation_types.
 
+    @staticmethod
     def select_important_assembly(
-        self, asm_array: list[dict], label_definitions: dict, max_lines: int = MAX_ASSEMBLY_LINES
+        asm_array: list[dict], label_definitions: dict, max_lines: int = MAX_ASSEMBLY_LINES
     ) -> list[dict]:
         """Select the most important assembly lines if the output is too large.
 
@@ -255,14 +256,15 @@ class Prompt:
             capped.append(item)
         return capped, False
 
-    def prepare_structured_data(self, request: ExplainRequest) -> dict[str, Any]:
+    @classmethod
+    def prepare_structured_data(cls, request: ExplainRequest) -> dict[str, Any]:
         """Prepare a structured JSON object for Claude's consumption."""
         # Extract and validate basic fields. Source is hard-capped so a huge
         # source file can't dominate the prompt (and inflate TTFT/cost).
         structured_data = {
             "language": request.language,
             "compiler": request.compiler,
-            "sourceCode": self._truncate_chars(request.code, MAX_CODE_LENGTH),
+            "sourceCode": cls._truncate_chars(request.code, MAX_CODE_LENGTH),
             "instructionSet": request.instruction_set_with_default,
         }
 
@@ -274,7 +276,7 @@ class Prompt:
 
         if len(asm_dicts) > MAX_ASSEMBLY_LINES:
             # If assembly is too large, we need smart truncation
-            selected = self.select_important_assembly(asm_dicts, request.labelDefinitions or {})
+            selected = cls.select_important_assembly(asm_dicts, request.labelDefinitions or {})
             structured_data["truncated"] = True
             structured_data["originalLength"] = len(asm_dicts)
         else:
@@ -284,7 +286,7 @@ class Prompt:
 
         # Hard-cap total assembly characters regardless of line count, so a few
         # very long lines can't push input to 100k+ tokens.
-        capped_asm, char_truncated = self.cap_assembly_chars(selected, MAX_ASM_LENGTH)
+        capped_asm, char_truncated = cls.cap_assembly_chars(selected, MAX_ASM_LENGTH)
         structured_data["assembly"] = capped_asm
         if char_truncated:
             structured_data["truncated"] = True

@@ -82,7 +82,8 @@ Pre-commit hooks may modify files (e.g. ruff format); re-`git add` if a hook rep
     It is slower and dearer than low for no gain.
 - **Sonnet 5.6 needs telling to think less, 2026-12-21.** In its first 4 hours in production, 19 explanations
   of inputs over 10,000 tokens averaged 19.5s and 2,551 output tokens (max 25.4s, against the 27s cut-off);
-  5.5 averaged 10.9s and 1,220. The suite missed it because its inputs are small, so also time four or so inputs of 20,000+ tokens before changing the model or prompt.
+  5.5 averaged 10.9s and 1,220. The suite missed it because its inputs were small, so check the
+  `realistic` category (12 programs of the size people send) before changing the model or prompt.
   On four such inputs, 2 runs each:
   - *Old prompt*: 1,930 output tokens (1,049 of them thinking), mean 14.1s. Sonnet 5.5 took 10.1s.
   - *Without its "trace step-by-step" instruction*: 1,865 tokens, 13.7s, so that wasn't the main cause.
@@ -91,9 +92,7 @@ Pre-commit hooks may modify files (e.g. ruff format); re-`git add` if a hook rep
     use): 1,159 tokens (434 thinking), mean 8.8s, max 10.8s.
   - Full suite with the new prompt, 2 runs: 94/96 correct (one miscounted block, one miscounted `?`), mean 4.9s,
     max 9.1s.
-  - Correctness on the four large inputs: new prompt 15/16, old prompt 15/16, Sonnet 5.5 (old prompt) 4/8. Give the
-    reviewer the truncated listing the model was sent (`prepare_structured_data`), not the full one, or it marks true
-    remarks about truncation as errors.
+  - Correctness on the four large inputs: new prompt 15/16, old prompt 15/16, Sonnet 5.5 (old prompt) 4/8.
   - *Haiku 5.5 with the new prompt*: thinking off 33/48 on the suite and 6/8 on the large inputs, mean 2.9s, max 4.4s;
     adaptive at low effort 41/48 and 6/8, mean 5.3s, max 10.3s. Still more errors than Sonnet 5.6.
 - **Haiku 5.5, Opus 5.5, Fable 5.1: evaluated 2026-10-10, Sonnet 5.5 stays.** Production prompt, 21 cases,
