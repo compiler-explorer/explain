@@ -61,8 +61,16 @@ def compile_as_site(case: dict[str, Any], cache_dir: Path, client: CompilerExplo
 
 def compile_source_only_cases(cases: list[dict[str, Any]], cache_dir: Path) -> list[dict[str, Any]]:
     """Return `cases` with every case that has no assembly compiled on Compiler Explorer."""
-    with CompilerExplorerClient(timeout=90) as client, ThreadPoolExecutor(max_workers=4) as pool:
-        return list(pool.map(lambda c: c if "asm" in c["input"] else compile_as_site(c, cache_dir, client), cases))
+
+    def compiled(case: dict[str, Any]) -> dict[str, Any]:
+        if "asm" in case["input"]:
+            return case
+        # One client each: they hold a requests.Session, which isn't thread-safe.
+        with CompilerExplorerClient(timeout=90) as client:
+            return compile_as_site(case, cache_dir, client)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(compiled, cases))
 
 
 class TestCaseEnricher:
