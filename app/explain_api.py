@@ -13,8 +13,9 @@ class SourceMapping(BaseModel):
     """Source code mapping for assembly lines."""
 
     file: str | None = None
-    line: int
+    line: int | None = None  # Null on blank lines of Python bytecode listings
     column: int | None = None
+    mainsource: bool | None = None  # Set when `file` is given for the user's own main source file
 
 
 class LabelRange(BaseModel):
@@ -49,7 +50,7 @@ class ExplainRequest(BaseModel):
     compilationOptions: list[str] = Field(default_factory=list, description="Array of compiler flags/options")
     instructionSet: str | None = Field(None, description="Target architecture (e.g., 'amd64', 'arm64')")
     asm: list[AssemblyItem] = Field(..., description="Array of assembly objects")
-    labelDefinitions: dict[str, int] | None = Field(None, description="Optional map of label names to line numbers")
+    labelDefinitions: dict[str, int] | None = Field(None, description="Accepted but not used")
     audience: AudienceLevel = Field(
         default=AudienceLevel.BEGINNER, description="Target audience level for the explanation"
     )

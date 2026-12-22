@@ -9,7 +9,7 @@ website, using Anthropic's Claude API. Runs locally for development or as an AWS
 behind an API Gateway HTTP API. The production explainer model is Sonnet 5.6 (see `app/prompt.yaml`); the
 prompt-testing framework's correctness reviewer is Opus 5.
 
-Request pipeline: input validation, then smart assembly filtering plus hard character caps, then the Claude API
+Request pipeline: input validation, then cutting long listings (user's functions first), then the Claude API
 call, then a response with usage/cost metrics. See `claude_explain.md` for detailed architecture documentation.
 
 There is a prompt-testing framework (`prompt_testing/`, CLI `prompt-test`) for evaluating prompt and model
@@ -95,6 +95,15 @@ Pre-commit hooks may modify files (e.g. ruff format); re-`git add` if a hook rep
   - Correctness on the four large inputs: new prompt 15/16, old prompt 15/16, Sonnet 5.5 (old prompt) 4/8.
   - *Haiku 5.5 with the new prompt*: thinking off 33/48 on the suite and 6/8 on the large inputs, mean 2.9s, max 4.4s;
     adaptive at low effort 41/48 and 6/8, mean 5.3s, max 10.3s. Still more errors than Sonnet 5.6.
+- **The assembly goes to the model as compact text, 2026-12-21.** Each line is `source line|text`. The site's JSON is
+  about 3.5 times the tokens, mostly columns, label ranges and full library paths. On the 12 `realistic` cases, with
+  Sonnet 5.6 low:
+  - *JSON*: 24,623 input tokens, mean 8.6s, max 11.1s, $0.060/call, 12/12 correct (1 run).
+  - *Compact*: 7,000 input tokens, mean 8.6s, max 12.9s, $0.025/call, 36/36 correct (4 runs, 3 reviewed).
+  - The 31 reviewable `hard_*` cases, compact: 30/31, and the miss was a reviewer mistake (`-std=c11` does stop GCC
+    fusing the multiply and add in `hard_a64_neon_loop`).
+  - The same change keeps the user's functions first when a listing is cut. Before, a debug Rust program could be cut
+    to 335 lines with none of the user's functions. The site never sends `labelDefinitions`, so don't rely on it.
 - **Haiku 5.5, Opus 5.5, Fable 5.1: evaluated 2026-10-10, Sonnet 5.5 stays.** Production prompt, 21 cases,
   Opus 5 adaptive reviewer, assembly cases only, 3 runs per config unless noted. Sonnet 5.5: 43/48 correct (3
   were reviewer failures, not wrong answers), 2 errors, mean 5.2s, p95 9.4s, $0.011/call.
@@ -133,7 +142,8 @@ Pre-commit hooks may modify files (e.g. ruff format); re-`git add` if a hook rep
     directions, and speculation about other flags persisted); a mechanically computed control-flow digest
     (natural loops from dominators, handed over as ground truth for "is this a loop" and "does this jump target
     the next instruction"), Sonnet 85% vs 85%, Opus 93% vs 91%; and compacting the assembly JSON, which cuts input
-    tokens but changed neither accuracy nor latency. The digest and compaction code was not merged.
+    tokens but changed neither accuracy nor latency. The digest and compaction code was not merged (compaction
+    was later, for cost: see the 2026-12-21 note above).
   - *Fast mode* (`speed: "fast"` with beta `fast-mode-2026-02-01`; Opus 5.5, 5 and 4.8 only; $8/$40 per MTok;
     up to 2.5x output tokens/s) returns a 429 for this org (limit 0), so access would have to be requested. It
     was judged too expensive anyway.

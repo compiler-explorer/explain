@@ -102,6 +102,9 @@ def get_cache_provider(settings) -> NoOpCacheProvider | S3CacheProvider:
     )
 
 
+# The site calls /explain with no trailing slash. That leaves an empty path once the root path is removed, and without
+# the "" routes FastAPI redirects it, so the browser sends the whole request again.
+@app.get("", response_model=AvailableOptions, include_in_schema=False)
 @app.get("/", response_model=AvailableOptions)
 async def get_options(request: Request) -> AvailableOptions:
     """Get available options for the explain API."""
@@ -126,6 +129,7 @@ async def get_options(request: Request) -> AvailableOptions:
         )
 
 
+@app.post("", include_in_schema=False)
 @app.post("/")
 async def explain(explain_request: ExplainRequest, request: Request) -> ExplainResponse:
     """Explain a Compiler Explorer compilation from its source and output assembly."""
