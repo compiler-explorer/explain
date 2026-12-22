@@ -99,8 +99,9 @@ Pre-commit hooks may modify files (e.g. ruff format); re-`git add` if a hook rep
   about 3.5 times the tokens, mostly columns, label ranges and full library paths. On the 12 `realistic` cases, with
   Sonnet 5.6 low:
   - *JSON*: 24,623 input tokens, mean 8.6s, max 11.1s, $0.060/call, 12/12 correct (1 run).
-  - *Compact*: 6,990 input tokens, mean 8.5s, max 11.7s, $0.025/call, 12/12 correct (2 runs, 1 reviewed).
-  - 24 of the `hard_*` cases, compact: 22/24. Both misses were remarks about other flags, one of them a reviewer mistake.
+  - *Compact*: 7,000 input tokens, mean 8.6s, max 12.9s, $0.025/call, 36/36 correct (4 runs, 3 reviewed).
+  - The 31 reviewable `hard_*` cases, compact: 30/31, and the miss was a reviewer mistake (`-std=c11` does stop GCC
+    fusing the multiply and add in `hard_a64_neon_loop`).
   - The same change keeps the user's functions first when a listing is cut. Before, a debug Rust program could be cut
     to 335 lines with none of the user's functions. The site never sends `labelDefinitions`, so don't rely on it.
 - **Haiku 5.5, Opus 5.5, Fable 5.1: evaluated 2026-10-10, Sonnet 5.5 stays.** Production prompt, 21 cases,
