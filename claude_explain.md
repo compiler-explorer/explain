@@ -24,13 +24,13 @@ This dual-mode design provides excellent developer experience while maintaining 
 
 2. **Processing Pipeline**
    - Input validation (size limits, required fields)
-   - Smart assembly filtering for large outputs (>300 lines)
-   - Structured JSON preparation for Claude
+   - Cutting large listings (over 300 lines or 20,000 characters), keeping the user's own functions first
+   - Compact text formatting for Claude
    - Cost and token tracking
 
 3. **Claude Integration**
    - Uses Claude 3.5 Haiku model for improved accuracy
-   - Structured JSON input preserving source-to-assembly mappings
+   - Compact text input, each assembly line prefixed with the source line it came from
    - Configurable audience levels (beginner, experienced) and explanation types (assembly, haiku)
    - Flexible prompt composition with explanation-type overrides for audience guidance
    - Token usage and cost metrics
@@ -47,7 +47,6 @@ This dual-mode design provides excellent developer experience while maintaining 
 **Input**: JSON matching the Compiler Explorer compile API response format
 - Source code, compiler details, compilation options
 - Assembly output with source line mappings
-- Label definitions for function boundaries
 
 **Output**: JSON with explanation and metadata
 - Generated explanation text
@@ -166,14 +165,11 @@ The prompt testing framework feeds back into the main service by:
 - Fast response times suitable for interactive use
 
 ### Assembly Processing
-Smart filtering algorithm prioritizes:
-- Function boundaries and entry points
-- Instructions with source mappings
-- Important control flow instructions
-- Context around key operations
+Listings over 300 lines or 20,000 characters are cut. The user's own functions are kept first, then library code, and
+markers show where lines were left out.
 
 ### Prompt Strategy
-- Structured JSON input preserves rich metadata
+- Compact text input keeps the source line for each instruction at a fraction of the tokens of JSON
 - System prompt establishes expert compiler analyst role
 - Explicit instructions to avoid speculation about hardware features
 - Focus on educational value without patronizing explanations
@@ -282,7 +278,6 @@ uv run prompt-test enrich --input test_cases.yaml
 
 ### Prompt Engineering
 - Explicit instructions about not speculating on hardware features are crucial
-- Structured JSON input works better than flattened text
 - Audience-specific prompts may need architectural decisions
 
 ### Model Observations

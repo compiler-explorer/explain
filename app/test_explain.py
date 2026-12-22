@@ -162,10 +162,16 @@ class TestProcessRequest:
             assert messages[1]["content"][0]["type"] == "text"
 
         # Check the structured data has expected fields
-        structured_data = json.loads(messages[0]["content"][1]["text"])
-        assert structured_data["language"] == "c++"
-        assert structured_data["compiler"] == "g++"
-        assert structured_data["sourceCode"] == "int square(int x) {\n  return x * x;\n}"
+        details, _, rest = messages[0]["content"][1]["text"].partition("\n\n")
+        assert json.loads(details) == {
+            "language": "c++",
+            "compiler": "g++",
+            "instructionSet": "amd64",
+            "compilationOptions": ["-O2", "-g"],
+            "truncated": False,
+        }
+        assert "<source_code>\nint square(int x) {\n  return x * x;\n}\n</source_code>" in rest
+        assert "\n1| mov     eax, edi\n" in rest
 
     @pytest.mark.asyncio
     async def test_picks_last_text_block_with_thinking(self, sample_request, noop_metrics):
@@ -439,130 +445,119 @@ class TestPromptValidation:
         assert prompt.thinking == {"type": "adaptive"}
 
 
-class TestSelectImportantAssembly:
-    """Test the select_important_assembly function."""
+def _line(text: str, line: int | None = None, file: str | None = None) -> dict:
+    return {"text": text, "source": {"file": file, "line": line} if line is not None else None}
 
-    def test_select_important_assembly_under_limit(self):
-        """Test that assembly under the limit is returned unchanged."""
-        test_asm = [
-            {"text": "main:", "source": None, "labels": []},
-            {
-                "text": "  mov eax, edi",
-                "source": {"line": 1, "column": 0},
-                "labels": [],
-            },
-            {"text": "  ret", "source": None, "labels": []},
+
+class TestSelectAssembly:
+    """Test cutting long listings down to size."""
+
+    LIBRARY = (_line("std::sort():"), *(_line(f"  lib{i}", 9, "/include/stl_algo.h") for i in range(10)))
+    USER = (_line("f():"), _line("  cmp", 1), _line(".L2:"), _line("  inc", 2), _line("  jmp .L2", 2))
+
+    def _texts(self, lines, **budget):
+        return [item["text"] for item in Prompt.select_assembly(lines, **budget)]
+
+    def test_short_listing_is_unchanged(self):
+        lines = [*self.LIBRARY, *self.USER]
+        assert Prompt.select_assembly(lines, max_lines=len(lines)) is lines
+
+    def test_user_functions_win_and_keep_their_labels(self):
+        """The user's function is kept whole even when library code comes first."""
+        assert self._texts([*self.LIBRARY, *self.USER], max_lines=7) == [
+            "std::sort():",
+            "  lib0",
+            "... (9 lines omitted) ...",
+            *(item["text"] for item in self.USER),
         ]
-        label_defs = {"main": 0}
+        assert self._texts([*self.USER, *self.LIBRARY], max_lines=5) == [
+            *(item["text"] for item in self.USER),
+            "... (11 lines omitted) ...",
+        ]
 
-        # Create a minimal prompt instance for testing
-        test_prompt = Prompt(
-            {
-                "model": {"name": "test", "max_tokens": 100},
-                "system_prompt": "",
-                "user_prompt": "",
-                "assistant_prefill": "",
-                "audience_levels": {},
-                "explanation_types": {},
-            }
-        )
-        result = test_prompt.select_important_assembly(test_asm, label_defs, max_lines=10)
+    def test_character_budget_also_favours_user_functions(self):
+        budget = sum(len(item["text"]) for item in self.USER)
+        assert self._texts([*self.LIBRARY, *self.USER], max_chars=budget) == [
+            "... (11 lines omitted) ...",
+            *(item["text"] for item in self.USER),
+        ]
 
-        assert len(result) == 3
-        assert result == test_asm
+    @pytest.mark.parametrize("library_first", [True, False])
+    def test_library_code_inlined_at_one_end_is_still_a_user_function(self, library_first):
+        body = [_line("  load", 5, "/include/vector"), _line("  add", 3)]
+        function = [_line("g():"), *(body if library_first else reversed(body))]
+        assert self._texts([*self.LIBRARY, *function], max_lines=3) == [
+            "... (11 lines omitted) ...",
+            *(item["text"] for item in function),
+        ]
 
-    def test_select_important_assembly_over_limit(self):
-        """Test assembly selection when over the limit."""
-        # Create test assembly with more lines than the max
-        test_asm = []
-        for i in range(50):
-            asm_line = {"text": f"instruction {i}", "source": None, "labels": []}
-            # Add source mapping to some lines to make them important
-            if i % 10 == 0:
-                asm_line["source"] = {"line": i // 10, "column": 0}
-            # Add some return instructions
-            if i % 20 == 19:
-                asm_line["text"] = "ret"
-            test_asm.append(asm_line)
+    def test_line_zero_is_not_a_source_line(self):
+        function = [_line("h():"), _line("  xor", 0), _line("  call", 7, "/include/vector")]
+        assert self._texts([*function, *self.USER], max_lines=5)[1:] == [item["text"] for item in self.USER]
 
-        # Label definitions for function starts
-        label_defs = {
-            "func1": 0,
-            "func2": 20,
-            "func3": 40,
-        }
+    @pytest.mark.parametrize(
+        "text,starts",
+        [
+            ("main:", True),
+            ('"Inventory::total() const":', True),
+            ("example::word_count:", True),
+            ("long Parser::term(void) PROC   ; Parser::term, COMDAT", True),
+            ("long Parser::term(void) ENDP   ; Parser::term", False),
+            (".L3:", False),
+            ("$LL10@factor:", False),
+            ("this$ = 8", False),
+            ("        call    std::sort():", False),
+            ("sq(int):                # @sq(int)", True),
+            ("# %bb.0:", False),
+        ],
+    )
+    def test_function_starts(self, text, starts):
+        functions = Prompt.split_functions([_line("  nop"), _line(text), _line("  ret")])
+        assert functions == ([range(1), range(1, 3)] if starts else [range(3)])
 
-        # Run the function with a small max_lines for testing
-        # Create a minimal prompt instance for testing
-        test_prompt = Prompt(
-            {
-                "model": {"name": "test", "max_tokens": 100},
-                "system_prompt": "",
-                "user_prompt": "",
-                "assistant_prefill": "",
-                "audience_levels": {},
-                "explanation_types": {},
-            }
-        )
-        result = test_prompt.select_important_assembly(test_asm, label_defs, max_lines=15)
+    @pytest.mark.parametrize(
+        "start,block", [("define i32 @f() {", "bb1:"), ("TEXT    main.f(SB), $0-8", "main_f_pc12:")]
+    )
+    def test_blocks_are_not_functions_in_llvm_ir_and_go(self, start, block):
+        lines = [_line(text) for text in (start, "  a", block, "  b", start, "  c")]
+        assert Prompt.split_functions(lines) == [range(4), range(4, 6)]
 
-        # Verify the result has fewer lines than the original
-        # Note: The function may exceed max_lines slightly due to context lines and omission markers
-        assert len(result) < len(test_asm)
+    @pytest.mark.parametrize(
+        "source", [{"file": "example.cpp", "line": 1, "mainsource": True}, {"file": "h.h", "line": 1}]
+    )
+    def test_named_project_files_are_user_code(self, source):
+        function = [_line("g():"), {"text": "  add", "source": source}]
+        assert self._texts([*self.LIBRARY, *function], max_lines=2)[1:] == ["g():", "  add"]
 
-        # Check that we have some omission markers
-        has_markers = any("isOmissionMarker" in line for line in result)
-        assert has_markers
+    def test_a_huge_line_does_not_use_up_the_budget(self):
+        lines = [_line("f():"), _line("  .ascii " + "a" * MAX_ASM_LENGTH, 1), _line("  ret", 1)]
+        texts = self._texts(lines)
+        assert [texts[0], texts[2]] == ["f():", "  ret"]
+        assert texts[1].endswith("a... (line truncated)")
+        assert len(texts[1]) < 1100
 
-        # Check that important lines (with sources) are included
-        has_source_lines = False
-        for line in result:
-            if (
-                "isOmissionMarker" not in line
-                and line.get("source") is not None
-                and isinstance(line["source"], dict)
-                and line["source"].get("line") is not None
-            ):
-                has_source_lines = True
-                break
-        assert has_source_lines
 
-    def test_select_important_assembly_preserves_function_boundaries(self):
-        """Test that function boundaries are preserved."""
-        test_asm = []
-        for i in range(100):
-            test_asm.append({"text": f"instruction {i}", "source": None, "labels": []})
+class TestFormatRequest:
+    """Test the text Claude is sent."""
 
-        # Add function labels
-        test_asm[0]["text"] = "func1:"
-        test_asm[50]["text"] = "func2:"
+    def test_lone_surrogate_can_be_sent(self):
+        data = {"sourceCode": "// \ud83d", "assembly": [_line("ret")]}
+        assert "// ?\n" in Prompt.format_request(data)
 
-        # Add return instructions
-        test_asm[25]["text"] = "ret"
-        test_asm[75]["text"] = "ret"
-
-        label_defs = {"func1": 0, "func2": 50}
-
-        # Create a minimal prompt instance for testing
-        test_prompt = Prompt(
-            {
-                "model": {"name": "test", "max_tokens": 100},
-                "system_prompt": "",
-                "user_prompt": "",
-                "assistant_prefill": "",
-                "audience_levels": {},
-                "explanation_types": {},
-            }
-        )
-        result = test_prompt.select_important_assembly(test_asm, label_defs, max_lines=20)
-
-        # Check that function labels are included
-        func_labels = [line["text"] for line in result if "func" in line["text"]]
-        assert len(func_labels) > 0
-
-        # Check that return instructions are included
-        ret_instructions = [line["text"] for line in result if line["text"] == "ret"]
-        assert len(ret_instructions) > 0
+    @pytest.mark.parametrize(
+        "item,expected",
+        [
+            (_line("        mov     eax, edi", 12), "12| mov     eax, edi"),
+            (_line("        inc     eax", 99, "/usr/include/c++/bits/stl_vector.h"), "stl_vector.h:99| inc     eax"),
+            (_line("        inc     eax", 99, "C:\\msvc\\include\\vector"), "vector:99| inc     eax"),
+            ({"text": " ret", "source": {"file": "example.cpp", "line": 3, "mainsource": True}}, "3| ret"),
+            (_line("        ret", 0), "| ret"),
+            (_line(".L3:"), "|.L3:"),
+            ({"text": "... (3 lines omitted) ...", "isOmissionMarker": True}, "... (3 lines omitted) ..."),
+        ],
+    )
+    def test_assembly_line(self, item, expected):
+        assert Prompt.format_assembly_line(item) == expected
 
 
 class TestPrepareStructuredData:
@@ -590,7 +585,6 @@ class TestPrepareStructuredData:
         assert result["compilationOptions"] == ["-O2", "-g"]
         assert result["instructionSet"] == "amd64"
         assert len(result["assembly"]) == 4
-        assert result["labelDefinitions"] == {"square(int)": 0}
         assert not result["truncated"]
 
     def test_prepare_structured_data_missing_optional_fields(self):
@@ -619,7 +613,6 @@ class TestPrepareStructuredData:
         assert result["compiler"] == "rustc"
         assert result["instructionSet"] == "unknown"  # Default when None
         assert result["compilationOptions"] == []  # Default empty list
-        assert result["labelDefinitions"] == {}  # Default when None
 
     def test_prepare_structured_data_truncation(self):
         """Test structured data preparation with truncation for large assembly."""
@@ -651,7 +644,7 @@ class TestPrepareStructuredData:
         # Verify truncation occurred
         assert result["truncated"]
         assert result["originalLength"] == MAX_ASSEMBLY_LINES + 100
-        assert len(result["assembly"]) <= MAX_ASSEMBLY_LINES
+        assert len(result["assembly"]) == MAX_ASSEMBLY_LINES + 1  # plus the omission marker
 
     def test_prepare_structured_data_assembly_dict_conversion(self, sample_request):
         """Test that assembly items are properly converted to dicts."""
@@ -693,39 +686,20 @@ class TestPrepareStructuredData:
         assert result["sourceCode"].startswith("x" * MAX_CODE_LENGTH)
         assert "characters truncated" in result["sourceCode"]
 
-    def test_assembly_char_capped_for_few_long_lines(self):
-        """A handful of very long lines (under the line limit) must still be
-        capped by total characters so input can't balloon to 100k+ tokens."""
-        long_lines = [AssemblyItem(text="a" * 8000, source=None) for _ in range(5)]
+    def test_assembly_is_char_capped(self):
+        """Long lines under the line limit must still be capped so input can't balloon to 100k+ tokens."""
         request = ExplainRequest(
             language="c++",
             compiler="g++",
             code="int main() { return 0; }",
-            asm=long_lines,
+            asm=[AssemblyItem(text="a" * 900, source=None) for _ in range(50)],
         )
         result = _minimal_prompt().prepare_structured_data(request)
 
         total_chars = sum(len(item["text"]) for item in result["assembly"])
-        assert total_chars <= MAX_ASM_LENGTH + 100  # budget + final marker text
+        assert MAX_ASM_LENGTH - 1000 < total_chars <= MAX_ASM_LENGTH + 100  # budget + final marker text
         assert result["truncated"]
-        assert any(item.get("isOmissionMarker") for item in result["assembly"])
-
-    def test_single_oversized_line_keeps_partial_content(self):
-        """One line longer than the whole budget is salvaged up to the cap,
-        not dropped — Claude should never receive marker-only assembly."""
-        request = ExplainRequest(
-            language="c++",
-            compiler="g++",
-            code="int main() { return 0; }",
-            asm=[AssemblyItem(text="a" * (MAX_ASM_LENGTH * 2), source=None)],
-        )
-        result = _minimal_prompt().prepare_structured_data(request)
-
-        real_items = [i for i in result["assembly"] if not i.get("isOmissionMarker")]
-        assert real_items, "assembly must retain salvaged content, not just the marker"
-        assert real_items[0]["text"] == "a" * MAX_ASM_LENGTH
-        assert result["truncated"]
-        assert any(item.get("isOmissionMarker") for item in result["assembly"])
+        assert result["assembly"][-1]["isOmissionMarker"]
 
     def test_small_inputs_not_truncated(self):
         """Normal-sized inputs pass through untouched."""

@@ -5,7 +5,9 @@ including loading templates, preparing data, and generating messages for Claude.
 """
 
 import json
-from pathlib import Path
+import re
+from itertools import pairwise
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from ruamel.yaml import YAML
@@ -15,13 +17,23 @@ from app.explain_api import ExplainRequest
 # Constants from explain.py that are needed for data preparation
 MAX_ASSEMBLY_LINES = 300  # Maximum number of assembly lines to process
 
-# Character budgets for the input we hand to Claude. The line-based selection
-# above bounds the *number* of assembly lines, but not their length, so a few
-# pathological long lines (or large source files) can still push the prompt to
-# 100k+ input tokens — directly inflating prefill/TTFT and cost. These caps put
-# a hard ceiling on input size before the API call.
+# Character budgets for the input we hand to Claude, since a few pathological
+# long lines (or a large source file) can get past the line limit. These put a
+# hard ceiling on input size, and so on cost, before the API call.
 MAX_CODE_LENGTH = 10000  # 10K chars should be enough for most source files
-MAX_ASM_LENGTH = 20000  # 20K chars for assembly output (after line selection)
+MAX_ASM_LENGTH = 20000  # 20K chars for assembly output
+
+# When a listing is cut, longer lines than this (embedded data, mostly) are too.
+MAX_CUT_LINE_LENGTH = 1000
+
+# How a function starts, for each style of listing. The first style found in a listing is the one used, as LLVM IR and
+# Go have labels inside functions that look like other compilers' function names.
+FUNCTION_STARTS = [
+    re.compile(r"define\s"),  # LLVM IR
+    re.compile(r"TEXT\s"),  # Go
+    # An unindented label, unless compiler-local (`.L3:`, `$LN5@f:`) or a comment (`# %bb.0:`); or MSVC's `f PROC`.
+    re.compile(r"[^\s.$#;/@].*(:(\s+[#;/@!].*)?$|\sPROC\b)"),
+]
 
 # Minimum max_tokens that's safe to pair with extended thinking. Below this,
 # adaptive thinking can consume the whole budget on complex inputs and leave
@@ -124,102 +136,6 @@ class Prompt:
     # This would involve adding new audience_levels sections within explanation_types.
 
     @staticmethod
-    def select_important_assembly(
-        asm_array: list[dict], label_definitions: dict, max_lines: int = MAX_ASSEMBLY_LINES
-    ) -> list[dict]:
-        """Select the most important assembly lines if the output is too large.
-
-        This function identifies and preserves:
-        1. Function boundaries (entry points and returns)
-        2. Instructions with source mappings
-        3. Important contextual instructions
-        """
-        if len(asm_array) <= max_lines:
-            return asm_array
-
-        # Identify important blocks (function boundaries, etc.)
-        important_indices = set()
-
-        # Mark label definitions as important
-        for _label, line_idx in label_definitions.items():
-            if isinstance(line_idx, int) and 0 <= line_idx < len(asm_array):
-                # Add the label line and a few lines after it (function prologue)
-                for i in range(line_idx, min(line_idx + 5, len(asm_array))):
-                    important_indices.add(i)
-
-        # Mark function epilogues and lines with source mappings
-        for idx, asm_item in enumerate(asm_array):
-            if not isinstance(asm_item, dict) or "text" not in asm_item:
-                continue
-
-            # Source mapping makes this important
-            if (
-                asm_item.get("source")
-                and asm_item["source"] is not None
-                and isinstance(asm_item["source"], dict)
-                and asm_item["source"].get("line") is not None
-            ):
-                important_indices.add(idx)
-
-            # Function returns and epilogues are important
-            text = asm_item.get("text", "").strip()
-            if text in ("ret", "leave", "pop rbp") or text.startswith("ret "):
-                # Add the return line and a few lines before it
-                for i in range(max(0, idx - 3), idx + 1):
-                    important_indices.add(i)
-
-        # Also include context around important lines
-        context_indices = set()
-        for idx in important_indices:
-            # Add a few lines before and after for context
-            for i in range(max(0, idx - 2), min(len(asm_array), idx + 3)):
-                context_indices.add(i)
-
-        # Combine all important indices
-        all_indices = important_indices.union(context_indices)
-
-        # If we still have too many lines, prioritize
-        if len(all_indices) > max_lines:
-            # Prioritize function boundaries and source mappings over context
-            important_indices_list = sorted(important_indices)
-            all_indices = set(important_indices_list[:max_lines])
-
-        # Collect selected assembly items
-        selected_assembly = []
-
-        # Sort indices to maintain original order
-        sorted_indices = sorted(all_indices)
-
-        # Find gaps and add "omitted" markers
-        last_idx = -2
-        for idx in sorted_indices:
-            if idx > last_idx + 1:
-                # There's a gap, add a special marker
-                selected_assembly.append(
-                    {
-                        "text": f"... ({idx - last_idx - 1} lines omitted) ...",
-                        "isOmissionMarker": True,
-                    }
-                )
-
-            # Add the actual assembly item
-            if 0 <= idx < len(asm_array):
-                selected_assembly.append(asm_array[idx])
-
-            last_idx = idx
-
-        # Add a final omission marker if needed
-        if last_idx < len(asm_array) - 1:
-            selected_assembly.append(
-                {
-                    "text": f"... ({len(asm_array) - last_idx - 1} lines omitted) ...",
-                    "isOmissionMarker": True,
-                }
-            )
-
-        return selected_assembly
-
-    @staticmethod
     def _truncate_chars(text: str, max_chars: int) -> str:
         """Hard-cap a string to max_chars, leaving a visible marker if cut."""
         if len(text) <= max_chars:
@@ -228,37 +144,106 @@ class Prompt:
         return f"{text[:max_chars]}\n... ({omitted} characters truncated) ..."
 
     @staticmethod
-    def cap_assembly_chars(asm_items: list[dict], max_chars: int) -> tuple[list[dict], bool]:
-        """Trim an assembly item list so the total `text` length stays under max_chars.
+    def split_functions(asm_items: list[dict]) -> list[range]:
+        """Split a listing into ranges of line indices, one per function.
 
-        Runs *after* line-based selection: that bounds line count, this bounds
-        total characters so a few very long lines can't blow up the prompt.
+        Anything before the first function gets a range of its own.
         """
-        total = 0
-        capped: list[dict] = []
-        for item in asm_items:
-            text = item.get("text", "")
-            if total + len(text) > max_chars:
-                # Salvage what fits of the overflowing item rather than dropping
-                # it outright — otherwise a single line longer than the whole
-                # budget would leave Claude with no assembly at all.
-                remaining = max_chars - total
-                if remaining > 0:
-                    capped.append({**item, "text": text[:remaining]})
-                capped.append(
-                    {
-                        "text": f"... (assembly truncated at {max_chars} characters) ...",
-                        "isOmissionMarker": True,
-                    }
-                )
-                return capped, True
-            total += len(text)
-            capped.append(item)
-        return capped, False
+        for style in FUNCTION_STARTS:
+            starts = [i for i, item in enumerate(asm_items) if style.match(item["text"])]
+            if starts:
+                break
+        return [range(start, end) for start, end in pairwise([0, *starts, len(asm_items)]) if start < end]
+
+    @staticmethod
+    def _is_library_source(source: dict) -> bool:
+        """Whether a line comes from outside the user's own files.
+
+        The site usually leaves `file` empty for the user's source. When there are several files it names them all,
+        with `mainsource` set for the main one and paths relative to the project for the rest.
+        """
+        file = source.get("file")
+        return bool(file) and not source.get("mainsource") and bool(PureWindowsPath(file).anchor)
+
+    @classmethod
+    def select_assembly(
+        cls, asm_items: list[dict], max_lines: int = MAX_ASSEMBLY_LINES, max_chars: int = MAX_ASM_LENGTH
+    ) -> list[dict]:
+        """Cut a listing down to the budgets, keeping the user's own functions ahead of library code.
+
+        Compilers often emit library functions first, so taking lines from the top can miss the user's code
+        entirely. Functions stay in listing order and whole where they fit; omission markers show the gaps.
+        """
+        if len(asm_items) <= max_lines and sum(len(item["text"]) for item in asm_items) <= max_chars:
+            return asm_items
+
+        def is_library(function: range) -> bool:
+            sources = [source for i in function if (source := asm_items[i].get("source")) and source["line"]]
+            # Inlining can put library lines at either end of a user's function, and a user's lambda in the middle
+            # of a library one.
+            return not sources or (cls._is_library_source(sources[0]) and cls._is_library_source(sources[-1]))
+
+        by_priority = [i for function in sorted(cls.split_functions(asm_items), key=is_library) for i in function]
+        chosen: dict[int, dict] = {}
+        chars_left = max_chars
+        for i in by_priority[:max_lines]:
+            item = asm_items[i]
+            if len(item["text"]) > MAX_CUT_LINE_LENGTH:
+                item = {**item, "text": f"{item['text'][:MAX_CUT_LINE_LENGTH]}... (line truncated)"}
+            chars_left -= len(item["text"])
+            if chars_left < 0:
+                break
+            chosen[i] = item
+
+        selected: list[dict] = []
+        next_line = 0
+        for i in sorted(chosen):
+            if i > next_line:
+                selected.append(cls._omitted(i - next_line))
+            selected.append(chosen[i])
+            next_line = i + 1
+        if next_line < len(asm_items):
+            selected.append(cls._omitted(len(asm_items) - next_line))
+        return selected
+
+    @staticmethod
+    def _omitted(lines: int) -> dict:
+        return {"text": f"... ({lines} lines omitted) ...", "isOmissionMarker": True}
+
+    @staticmethod
+    def format_assembly_line(item: dict) -> str:
+        """Format one line as `source line|text`, or `file:source line|text` if it isn't from the main source file.
+
+        The site's JSON for a line is several times longer than its text, and none of the rest helps the model.
+        """
+        if item.get("isOmissionMarker"):
+            return item["text"]
+        text = item["text"]
+        if text[:1].isspace():
+            text = " " + text.strip()
+        source = item.get("source")
+        if not source or not source["line"]:
+            return f"|{text}"
+        file = source.get("file")
+        location = f"{PureWindowsPath(file).name}:" if file and not source.get("mainsource") else ""
+        return f"{location}{source['line']}|{text}"
+
+    @classmethod
+    def format_request(cls, structured_data: dict[str, Any]) -> str:
+        """Format the prepared data as the text Claude is sent."""
+        details = {k: v for k, v in structured_data.items() if k not in ("sourceCode", "assembly")}
+        assembly = "\n".join(cls.format_assembly_line(item) for item in structured_data["assembly"])
+        text = (
+            f"{json.dumps(details)}\n\n"
+            f"<source_code>\n{structured_data['sourceCode']}\n</source_code>\n\n"
+            f"<assembly>\n{assembly}\n</assembly>"
+        )
+        # Half an emoji (a lone surrogate) is valid in the JSON we receive but can't be sent on as UTF-8.
+        return text.encode("utf-8", "replace").decode("utf-8")
 
     @classmethod
     def prepare_structured_data(cls, request: ExplainRequest) -> dict[str, Any]:
-        """Prepare a structured JSON object for Claude's consumption."""
+        """Pick out and cap the parts of the request that Claude is sent."""
         # Extract and validate basic fields. Source is hard-capped so a huge
         # source file can't dominate the prompt (and inflate TTFT/cost).
         structured_data = {
@@ -274,25 +259,11 @@ class Prompt:
         # Convert assembly array to dict format for JSON serialization
         asm_dicts = [item.model_dump() for item in request.asm]
 
-        if len(asm_dicts) > MAX_ASSEMBLY_LINES:
-            # If assembly is too large, we need smart truncation
-            selected = cls.select_important_assembly(asm_dicts, request.labelDefinitions or {})
-            structured_data["truncated"] = True
+        # Very long listings are cut so they can't push the input to 100k+ tokens.
+        structured_data["assembly"] = cls.select_assembly(asm_dicts)
+        structured_data["truncated"] = structured_data["assembly"] is not asm_dicts
+        if structured_data["truncated"]:
             structured_data["originalLength"] = len(asm_dicts)
-        else:
-            # Use the full assembly if it's within limits
-            selected = asm_dicts
-            structured_data["truncated"] = False
-
-        # Hard-cap total assembly characters regardless of line count, so a few
-        # very long lines can't push input to 100k+ tokens.
-        capped_asm, char_truncated = cls.cap_assembly_chars(selected, MAX_ASM_LENGTH)
-        structured_data["assembly"] = capped_asm
-        if char_truncated:
-            structured_data["truncated"] = True
-
-        # Include label definitions
-        structured_data["labelDefinitions"] = request.labelDefinitions or {}
 
         return structured_data
 
@@ -365,7 +336,7 @@ class Prompt:
                 "role": "user",
                 "content": [
                     {"type": "text", "text": user_prompt},
-                    {"type": "text", "text": json.dumps(structured_data)},
+                    {"type": "text", "text": self.format_request(structured_data)},
                 ],
             },
         ]
