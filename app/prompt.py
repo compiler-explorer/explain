@@ -156,14 +156,17 @@ class Prompt:
         return [range(start, end) for start, end in pairwise([0, *starts, len(asm_items)]) if start < end]
 
     @staticmethod
-    def _is_library_source(source: dict) -> bool:
+    def _is_library_source(source: dict, multi_file: bool) -> bool:
         """Whether a line comes from outside the user's own files.
 
         The site usually leaves `file` empty for the user's source. When there are several files it names them all,
-        with `mainsource` set for the main one and paths relative to the project for the rest.
+        with `mainsource` set for the main one and paths relative to the project for the rest. Only then does a
+        relative path mean a user's file: Rust's LLVM IR has them for the standard library too.
         """
         file = source.get("file")
-        return bool(file) and not source.get("mainsource") and bool(PureWindowsPath(file).anchor)
+        if not file or source.get("mainsource"):
+            return False
+        return not multi_file or bool(PureWindowsPath(file).anchor)
 
     @classmethod
     def select_assembly(
@@ -177,11 +180,16 @@ class Prompt:
         if len(asm_items) <= max_lines and sum(len(item["text"]) for item in asm_items) <= max_chars:
             return asm_items
 
+        sources = [item["source"] for item in asm_items if item.get("source")]
+        multi_file = any(source.get("file") and source.get("mainsource") for source in sources)
+
         def is_library(function: range) -> bool:
             sources = [source for i in function if (source := asm_items[i].get("source")) and source["line"]]
             # Inlining can put library lines at either end of a user's function, and a user's lambda in the middle
             # of a library one.
-            return not sources or (cls._is_library_source(sources[0]) and cls._is_library_source(sources[-1]))
+            return not sources or all(
+                cls._is_library_source(source, multi_file) for source in (sources[0], sources[-1])
+            )
 
         by_priority = [i for function in sorted(cls.split_functions(asm_items), key=is_library) for i in function]
         chosen: dict[int, dict] = {}

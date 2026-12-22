@@ -522,12 +522,16 @@ class TestSelectAssembly:
         lines = [_line(text) for text in (start, "  a", block, "  b", start, "  c")]
         assert Prompt.split_functions(lines) == [range(4), range(4, 6)]
 
-    @pytest.mark.parametrize(
-        "source", [{"file": "example.cpp", "line": 1, "mainsource": True}, {"file": "h.h", "line": 1}]
-    )
-    def test_named_project_files_are_user_code(self, source):
-        function = [_line("g():"), {"text": "  add", "source": source}]
-        assert self._texts([*self.LIBRARY, *function], max_lines=2)[1:] == ["g():", "  add"]
+    def test_named_project_files_are_user_code(self):
+        main = {"text": "  add", "source": {"file": "example.cpp", "line": 1, "mainsource": True}}
+        functions = [_line("main:"), main, _line("g():"), _line("  sub", 1, "helper.h")]
+        assert self._texts([*self.LIBRARY, *functions], max_lines=4)[1:] == ["main:", "  add", "g():", "  sub"]
+
+    def test_relative_library_paths_are_not_user_code(self):
+        """Rust's LLVM IR names standard library files this way."""
+        library = [_line("define void @sort() {"), _line("  a", 9, "library/core/src/slice/mod.rs")]
+        user = [_line("define i32 @f() {"), _line("  b", 1)]
+        assert self._texts([*library, *user], max_lines=2)[1:] == ["define i32 @f() {", "  b"]
 
     def test_a_huge_line_does_not_use_up_the_budget(self):
         lines = [_line("f():"), _line("  .ascii " + "a" * MAX_ASM_LENGTH, 1), _line("  ret", 1)]

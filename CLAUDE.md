@@ -142,7 +142,7 @@ Pre-commit hooks may modify files (e.g. ruff format); re-`git add` if a hook rep
     (natural loops from dominators, handed over as ground truth for "is this a loop" and "does this jump target
     the next instruction"), Sonnet 85% vs 85%, Opus 93% vs 91%; and compacting the assembly JSON, which cuts input
     tokens but changed neither accuracy nor latency. The digest and compaction code was not merged (compaction
-    was later, for cost: see the next note).
+    was later, for cost: see the 2026-12-21 note above).
   - *Fast mode* (`speed: "fast"` with beta `fast-mode-2026-02-01`; Opus 5.5, 5 and 4.8 only; $8/$40 per MTok;
     up to 2.5x output tokens/s) returns a 429 for this org (limit 0), so access would have to be requested. It
     was judged too expensive anyway.
